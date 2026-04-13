@@ -1,0 +1,4 @@
+.claude
+docs/*
+logs/*
+node_modules/

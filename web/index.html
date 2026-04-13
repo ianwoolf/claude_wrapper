@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Claude Dashboard</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #1a1a2e; color: #e0e0e0; }
+    .header { background: #16213e; padding: 16px 24px; display: flex; align-items: center; gap: 24px; border-bottom: 1px solid #2a2a4a; }
+    .header h1 { font-size: 18px; color: #fff; }
+    .tab { padding: 8px 16px; cursor: pointer; border-radius: 6px; background: transparent; color: #aaa; border: none; font-size: 14px; }
+    .tab.active { background: #0f3460; color: #fff; }
+    .tab:hover { color: #fff; }
+    .container { max-width: 960px; margin: 24px auto; padding: 0 24px; }
+    .empty { text-align: center; padding: 80px 0; color: #666; }
+    .empty p { margin-top: 8px; font-size: 14px; }
+    .session { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; margin-bottom: 16px; overflow: hidden; }
+    .session-header { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; background: #1a1a3e; cursor: pointer; }
+    .session-header:hover { background: #1e1e4a; }
+    .session-id { font-family: monospace; font-size: 13px; color: #7ec8e3; }
+    .session-time { font-size: 12px; color: #666; }
+    .session-body { padding: 16px; }
+    .diff { background: #0d1117; border-radius: 6px; padding: 12px; font-family: monospace; font-size: 13px; white-space: pre-wrap; margin-bottom: 12px; color: #8b949e; max-height: 200px; overflow-y: auto; }
+    .interaction { border-top: 1px solid #2a2a4a; padding-top: 12px; margin-top: 12px; }
+    .interaction:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+    .skill { display: inline-block; background: #0f3460; color: #7ec8e3; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-family: monospace; }
+    .msg { margin-top: 8px; }
+    .msg-label { font-size: 12px; color: #666; margin-bottom: 4px; }
+    .msg-content { background: #0d1117; border-radius: 6px; padding: 12px; font-family: monospace; font-size: 13px; white-space: pre-wrap; max-height: 300px; overflow-y: auto; line-height: 1.5; }
+    .proxy-entry { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; margin-bottom: 8px; padding: 12px 16px; font-family: monospace; font-size: 13px; }
+    .proxy-entry .method { color: #7ec8e3; font-weight: bold; }
+    .proxy-entry .status { font-weight: bold; }
+    .status-ok { color: #3fb950; }
+    .status-err { color: #f85149; }
+    .proxy-entry .url { color: #8b949e; word-break: break-all; }
+    .proxy-entry .time { color: #666; font-size: 12px; }
+
+    /* Stats cards */
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
+    .stat-card { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; padding: 16px; text-align: center; }
+    .stat-card .stat-value { font-size: 28px; font-weight: bold; color: #7ec8e3; }
+    .stat-card .stat-label { font-size: 12px; color: #666; margin-top: 4px; }
+
+    /* Model table */
+    .model-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+    .model-table th { text-align: left; padding: 10px 12px; background: #1a1a3e; color: #aaa; font-size: 12px; text-transform: uppercase; border-bottom: 1px solid #2a2a4a; }
+    .model-table td { padding: 10px 12px; border-bottom: 1px solid #2a2a4a; font-size: 13px; }
+    .model-table tr:hover td { background: #1a1a3e; }
+
+    /* API call timeline */
+    .api-call { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; margin-bottom: 8px; padding: 12px 16px; }
+    .api-call-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .api-call-model { font-family: monospace; font-size: 13px; color: #7ec8e3; }
+    .api-call-time { font-size: 12px; color: #666; }
+    .api-call-stats { display: flex; gap: 16px; font-size: 12px; }
+    .api-call-stats span { color: #8b949e; }
+    .api-call-stats .val { color: #e0e0e0; font-weight: bold; }
+    .api-call-skills { margin-top: 6px; }
+
+    /* Skill list */
+    .skill-entry { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; margin-bottom: 8px; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
+    .skill-entry .skill-name { font-family: monospace; color: #7ec8e3; font-size: 13px; }
+    .skill-entry .skill-source { font-size: 12px; color: #666; background: #0d1117; padding: 2px 8px; border-radius: 4px; }
+    .skill-entry .skill-time { font-size: 12px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>cc_wrapper</h1>
+    <button class="tab active" onclick="switchTab('stats')">Stats</button>
+    <button class="tab" onclick="switchTab('sessions')">Sessions</button>
+    <button class="tab" onclick="switchTab('calls')">API Calls</button>
+    <button class="tab" onclick="switchTab('skills')">Skills</button>
+    <button class="tab" onclick="switchTab('proxy')">Proxy Log</button>
+  </div>
+  <div class="container" id="app"></div>
+
+  <script>
+    let currentTab = 'stats';
+
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      event.target.classList.add('active');
+      render();
+    }
+
+    function formatTime(ts) {
+      return new Date(ts).toLocaleString();
+    }
+
+    function esc(s) {
+      const el = document.createElement('span');
+      el.textContent = s || '';
+      return el.innerHTML;
+    }
+
+    function formatNum(n) {
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+      if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
+      return String(n);
+    }
+
+    async function render() {
+      const app = document.getElementById('app');
+
+      if (currentTab === 'stats') {
+        const res = await fetch('/api/stats');
+        const stats = await res.json();
+
+        app.innerHTML = `
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-value">${stats.total_calls}</div>
+              <div class="stat-label">API Calls</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">${formatNum(stats.total_input_tokens)}</div>
+              <div class="stat-label">Input Tokens</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">${formatNum(stats.total_output_tokens)}</div>
+              <div class="stat-label">Output Tokens</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value">${stats.avg_latency_ms}ms</div>
+              <div class="stat-label">Avg Latency</div>
+            </div>
+          </div>
+          ${Object.keys(stats.by_model).length > 0 ? `
+            <table class="model-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Calls</th>
+                  <th>Input Tokens</th>
+                  <th>Output Tokens</th>
+                  <th>Avg Latency</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${Object.entries(stats.by_model).map(([model, m]) => `
+                  <tr>
+                    <td><span class="api-call-model">${esc(model)}</span></td>
+                    <td>${m.count}</td>
+                    <td>${formatNum(m.input_tokens)}</td>
+                    <td>${formatNum(m.output_tokens)}</td>
+                    <td>${m.avg_latency_ms}ms</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          ` : '<div class="empty"><h2>No API Data</h2><p>Run "node cc.js" to generate API traffic.</p></div>'}
+        `;
+        return;
+      }
+
+      if (currentTab === 'calls') {
+        const res = await fetch('/api/calls');
+        const { data } = await res.json();
+
+        if (!data.length) {
+          app.innerHTML = '<div class="empty"><h2>No API Calls</h2><p>Run "node cc.js" to generate API traffic.</p></div>';
+          return;
+        }
+
+        app.innerHTML = data.map(c => `
+          <div class="api-call">
+            <div class="api-call-header">
+              <span class="api-call-model">${esc(c.model || 'unknown')}</span>
+              <span class="api-call-time">${formatTime(c.request_start_ts)}</span>
+            </div>
+            <div class="api-call-stats">
+              <span>In: <span class="val">${formatNum(c.input_tokens || 0)}</span></span>
+              <span>Out: <span class="val">${formatNum(c.output_tokens || 0)}</span></span>
+              <span>Latency: <span class="val">${c.latency_ms || 0}ms</span></span>
+            </div>
+            ${c.skills && c.skills.length > 0 ? `
+              <div class="api-call-skills">
+                ${c.skills.map(s => `<span class="skill">${esc(s)}</span>`).join(' ')}
+              </div>
+            ` : ''}
+          </div>
+        `).join('');
+        return;
+      }
+
+      if (currentTab === 'skills') {
+        const res = await fetch('/api/skills');
+        const skills = await res.json();
+
+        if (!skills.length) {
+          app.innerHTML = '<div class="empty"><h2>No Skills Detected</h2><p>Run "node cc.js" to detect skill usage.</p></div>';
+          return;
+        }
+
+        app.innerHTML = skills.map(s => `
+          <div class="skill-entry">
+            <span class="skill-name">${esc(s.skill)}</span>
+            <span class="skill-source">${esc(s.source)}</span>
+            <span class="skill-time">${formatTime(s.ts)}</span>
+          </div>
+        `).join('');
+        return;
+      }
+
+      if (currentTab === 'sessions') {
+        const res = await fetch('/api/sessions');
+        const data = await res.json();
+
+        if (!data.length) {
+          app.innerHTML = '<div class="empty"><h2>No Sessions</h2><p>Run "node cc.js" to start a session first.</p></div>';
+          return;
+        }
+
+        app.innerHTML = data.reverse().map(s => `
+          <div class="session">
+            <div class="session-header">
+              <span class="session-id">${esc(s.sessionId)}</span>
+              <span class="session-time">${s.ts ? formatTime(s.ts) : ''}</span>
+            </div>
+            <div class="session-body">
+              ${s.git_diff ? `<div class="diff">${esc(s.git_diff)}</div>` : ''}
+              ${(s.interactions || []).map(i => `
+                <div class="interaction">
+                  <span class="skill">${esc(i.skill)}</span>
+                  <div class="msg">
+                    <div class="msg-label">Input</div>
+                    <div class="msg-content">${esc(i.input)}</div>
+                  </div>
+                  <div class="msg">
+                    <div class="msg-label">Output</div>
+                    <div class="msg-content">${esc(i.output)}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `).join('');
+        return;
+      }
+
+      if (currentTab === 'proxy') {
+        const res = await fetch('/api/proxy');
+        const data = await res.json();
+
+        if (!data.length) {
+          app.innerHTML = '<div class="empty"><h2>No Proxy Logs</h2><p>Run "node cc.js" to generate proxy traffic.</p></div>';
+          return;
+        }
+
+        app.innerHTML = data.reverse().map(e => {
+          if (e.type === 'request') {
+            return `<div class="proxy-entry">
+              <span class="method">${esc(e.method)}</span>
+              <span class="url"> ${esc(e.url)}</span>
+              <div class="time">${formatTime(e.ts)}</div>
+            </div>`;
+          }
+          if (e.type === 'response') {
+            const cls = e.statusCode < 400 ? 'status-ok' : 'status-err';
+            return `<div class="proxy-entry">
+              <span class="status ${cls}">${e.statusCode}</span>
+              <span class="url"> ${esc(e.url)}</span>
+              <div class="time">${formatTime(e.ts)}</div>
+            </div>`;
+          }
+          if (e.type === 'connect') {
+            return `<div class="proxy-entry">
+              <span class="method">CONNECT</span>
+              <span class="url"> ${esc(e.host)}:${e.port || 443}</span>
+              <div class="time">${formatTime(e.ts)}</div>
+            </div>`;
+          }
+          if (e.type === 'error' || e.type === 'connect-error') {
+            return `<div class="proxy-entry">
+              <span class="status status-err">ERROR</span>
+              <span class="url"> ${esc(e.error)}</span>
+              <div class="time">${formatTime(e.ts)}</div>
+            </div>`;
+          }
+          return '';
+        }).join('');
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
