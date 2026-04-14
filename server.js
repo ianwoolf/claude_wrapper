@@ -99,6 +99,7 @@ const server = http.createServer((req, res) => {
   if (pathname === "/api/calls") {
     const entries = readJsonl(PROXY_LOG_FILE);
     const apiCalls = entries.filter((e) => e.type === "api_call").reverse();
+
     const query = parseQuery(req.url);
     const limit = parseInt(query.limit) || 50;
     const offset = parseInt(query.offset) || 0;

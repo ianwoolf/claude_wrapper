@@ -1,6 +1,7 @@
 {
   "type": "module",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.88.0",
     "uuid": "^11.0.3"
   }
 }

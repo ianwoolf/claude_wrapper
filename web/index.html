@@ -55,12 +55,20 @@
     .api-call-stats span { color: #8b949e; }
     .api-call-stats .val { color: #e0e0e0; font-weight: bold; }
     .api-call-skills { margin-top: 6px; }
-
-    /* Skill list */
-    .skill-entry { background: #16213e; border: 1px solid #2a2a4a; border-radius: 8px; margin-bottom: 8px; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; }
-    .skill-entry .skill-name { font-family: monospace; color: #7ec8e3; font-size: 13px; }
-    .skill-entry .skill-source { font-size: 12px; color: #666; background: #0d1117; padding: 2px 8px; border-radius: 4px; }
-    .skill-entry .skill-time { font-size: 12px; color: #666; }
+    .api-call-response { margin-top: 8px; }
+    .content-block { background: #0d1117; border-radius: 6px; padding: 10px 12px; font-family: monospace; font-size: 13px; margin-bottom: 6px; max-height: 300px; overflow-y: auto; line-height: 1.5; }
+    .content-block.text-block { color: #c9d1d9; white-space: pre-wrap; }
+    .content-block.tool-use-block { color: #7ec8e3; border-left: 3px solid #0f3460; }
+    .content-block.thinking-block { color: #666; border-left: 3px solid #2a2a4a; }
+    .content-block.thinking-block.collapsed { max-height: none; overflow: hidden; }
+    .content-block.thinking-block.collapsed .thinking-text { display: none; }
+    .content-block.error-block { color: #f85149; }
+    .block-label { font-size: 11px; color: #666; margin-bottom: 4px; text-transform: uppercase; }
+    .thinking-toggle { font-size: 12px; color: #7ec8e3; cursor: pointer; user-select: none; }
+    .thinking-toggle:hover { text-decoration: underline; }
+    .raw-toggle { font-size: 12px; color: #666; cursor: pointer; user-select: none; margin-top: 4px; }
+    .raw-toggle:hover { text-decoration: underline; }
+    .raw-body { background: #0d1117; border-radius: 6px; padding: 10px 12px; font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 400px; overflow-y: auto; line-height: 1.4; color: #484f58; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -69,7 +77,6 @@
     <button class="tab active" onclick="switchTab('stats')">Stats</button>
     <button class="tab" onclick="switchTab('sessions')">Sessions</button>
     <button class="tab" onclick="switchTab('calls')">API Calls</button>
-    <button class="tab" onclick="switchTab('skills')">Skills</button>
     <button class="tab" onclick="switchTab('proxy')">Proxy Log</button>
   </div>
   <div class="container" id="app"></div>
@@ -163,7 +170,7 @@
           return;
         }
 
-        app.innerHTML = data.map(c => `
+        app.innerHTML = data.map((c, i) => `
           <div class="api-call">
             <div class="api-call-header">
               <span class="api-call-model">${esc(c.model || 'unknown')}</span>
@@ -173,31 +180,36 @@
               <span>In: <span class="val">${formatNum(c.input_tokens || 0)}</span></span>
               <span>Out: <span class="val">${formatNum(c.output_tokens || 0)}</span></span>
               <span>Latency: <span class="val">${c.latency_ms || 0}ms</span></span>
+              ${c.tool_calls && c.tool_calls.length > 0 ? `<span>Tools: <span class="val">${c.tool_calls.map(t => esc(t.name)).join(', ')}</span></span>` : ''}
             </div>
-            ${c.skills && c.skills.length > 0 ? `
-              <div class="api-call-skills">
-                ${c.skills.map(s => `<span class="skill">${esc(s)}</span>`).join(' ')}
+            ${c.response && c.response.length > 0 ? `
+              <div class="api-call-response">
+                ${c.response.map((b, bi) => {
+                  if (b.type === 'text' && b.text) {
+                    return `<div class="content-block text-block">${esc(b.text)}</div>`;
+                  }
+                  if (b.type === 'thinking' && b.text) {
+                    return `<div class="content-block thinking-block collapsed" id="think-${i}-${bi}">
+                      <span class="thinking-toggle" onclick="toggleThinking('think-${i}-${bi}')">▶ Thinking</span>
+                      <div class="thinking-text" style="display:none">${esc(b.text)}</div>
+                    </div>`;
+                  }
+                  if (b.type === 'tool_use') {
+                    return `<div class="content-block tool-use-block"><div class="block-label">tool_use: ${esc(b.name)}</div>${esc(JSON.stringify(b.input || {}, null, 2))}</div>`;
+                  }
+                  if (b.type === 'error') {
+                    return `<div class="content-block error-block"><div class="block-label">Error</div>${esc(b.message)}</div>`;
+                  }
+                  return '';
+                }).join('')}
               </div>
             ` : ''}
-          </div>
-        `).join('');
-        return;
-      }
-
-      if (currentTab === 'skills') {
-        const res = await fetch('/api/skills');
-        const skills = await res.json();
-
-        if (!skills.length) {
-          app.innerHTML = '<div class="empty"><h2>No Skills Detected</h2><p>Run "node cc.js" to detect skill usage.</p></div>';
-          return;
-        }
-
-        app.innerHTML = skills.map(s => `
-          <div class="skill-entry">
-            <span class="skill-name">${esc(s.skill)}</span>
-            <span class="skill-source">${esc(s.source)}</span>
-            <span class="skill-time">${formatTime(s.ts)}</span>
+            ${c.raw_body ? `
+              <div>
+                <span class="raw-toggle" onclick="toggleRaw('raw-${i}')">▶ Raw SSE</span>
+                <pre class="raw-body" id="raw-${i}" style="display:none">${esc(c.raw_body)}</pre>
+              </div>
+            ` : ''}
           </div>
         `).join('');
         return;
@@ -280,6 +292,33 @@
           }
           return '';
         }).join('');
+      }
+    }
+
+    function toggleRaw(id) {
+      const el = document.getElementById(id);
+      const toggle = el.previousElementSibling;
+      if (el.style.display === 'none') {
+        el.style.display = 'block';
+        toggle.textContent = '▼ Raw SSE';
+      } else {
+        el.style.display = 'none';
+        toggle.textContent = '▶ Raw SSE';
+      }
+    }
+
+    function toggleThinking(id) {
+      const el = document.getElementById(id);
+      const toggle = el.querySelector('.thinking-toggle');
+      const text = el.querySelector('.thinking-text');
+      if (text.style.display === 'none' || text.style.display === '') {
+        text.style.display = 'block';
+        toggle.textContent = '▼ Thinking';
+        el.classList.remove('collapsed');
+      } else {
+        text.style.display = 'none';
+        toggle.textContent = '▶ Thinking';
+        el.classList.add('collapsed');
       }
     }
 

@@ -14,14 +14,8 @@ const PROXY_PORT = 8899;
 // =========================
 // CLI arguments
 // =========================
-const config = { skillSource: "output" }; // default: detect from output
 const args = process.argv.slice(2);
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--skill-source" && args[i + 1]) {
-    config.skillSource = args[i + 1];
-    i++;
-  }
-}
+// (reserved for future CLI flags)
 
 // =========================
 // Logging
@@ -32,98 +26,113 @@ function logProxy(entry) {
 }
 
 // =========================
-// Skill detection
-// =========================
-const SKILL_PATTERNS = [
-  /(?:Launching )?skill:\s*([\w-]+:[\w-]+)/gi,
-  /<command-name>([\w-]+:[\w-]+)<\/command-name>/gi,
-  /Using the ([\w-]+) skill/gi,
-  /Running ([\w-]+) skill/gi,
-];
-
-const detectedSkills = [];
-
-function detectSkillsFromText(text) {
-  for (const pat of SKILL_PATTERNS) {
-    pat.lastIndex = 0;
-    let m;
-    while ((m = pat.exec(text)) !== null) {
-      if (!detectedSkills.includes(m[1])) {
-        detectedSkills.push(m[1]);
-        logProxy({ type: "skill_detected", skill: m[1], source: "output" });
-      }
-    }
-  }
-}
-
-function detectSkillsFromPrompt(body) {
-  try {
-    const data = typeof body === "string" ? JSON.parse(body) : body;
-    for (const msg of data.messages || []) {
-      const content = typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content);
-      for (const pat of SKILL_PATTERNS) {
-        pat.lastIndex = 0;
-        let m;
-        while ((m = pat.exec(content)) !== null) {
-          if (!detectedSkills.includes(m[1])) {
-            detectedSkills.push(m[1]);
-            logProxy({ type: "skill_detected", skill: m[1], source: "prompt" });
-          }
-        }
-      }
-    }
-  } catch { /* skip */ }
-}
-
-// =========================
 // SSE response collector
 // =========================
-function createSSECollector(startTs, reqUrl, reqBody) {
-  let model = null;
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let buf = "";
-  let textBuf = ""; // accumulate full output text for skill detection
 
-  if (config.skillSource === "prompt" && reqBody) {
-    detectSkillsFromPrompt(reqBody);
-  }
+function createSSECollector(startTs, reqUrl, reqBody) {
+  const rawChunks = [];
 
   return {
     feed(chunk) {
-      buf += chunk;
-      const lines = buf.split("\n");
-      buf = lines.pop() || "";
+      rawChunks.push(chunk);
+    },
+    finish() {
+      const fullText = rawChunks.join("");
+      let model = null;
+      let inputTokens = 0;
+      let outputTokens = 0;
+      const toolCalls = [];
+      const contentBlocks = [];
+      let currentToolIdx = -1;
+      let inputBuf = "";
+      let currentBlock = null;
+
+      // Parse SSE lines manually from the collected raw text
+      const lines = fullText.split("\n");
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
-        const json = line.slice(6).trim();
-        if (json === "[DONE]") continue;
+        const jsonStr = line.slice(6).trim();
+        if (!jsonStr || jsonStr === "[DONE]") continue;
+
+        let evt;
+        try { evt = JSON.parse(jsonStr); } catch { continue; }
+
+        if (evt.type === "message_start" && evt.message) {
+          model = evt.message.model || null;
+          if (evt.message.usage) {
+            inputTokens = evt.message.usage.input_tokens || 0;
+            outputTokens = evt.message.usage.output_tokens || 0;
+          }
+        } else if (evt.type === "content_block_start" && evt.content_block) {
+          const cb = evt.content_block;
+          if (cb.type === "text") {
+            currentBlock = { type: "text", text: cb.text || "" };
+            contentBlocks.push(currentBlock);
+          } else if (cb.type === "tool_use") {
+            currentBlock = { type: "tool_use", id: cb.id, name: cb.name, input: null };
+            inputBuf = "";
+            contentBlocks.push(currentBlock);
+            toolCalls.push({ id: cb.id, name: cb.name, input: null });
+            currentToolIdx = toolCalls.length - 1;
+          } else if (cb.type === "thinking") {
+            currentBlock = { type: "thinking", text: cb.thinking || "" };
+            contentBlocks.push(currentBlock);
+          } else {
+            currentBlock = { type: cb.type, ...cb };
+            contentBlocks.push(currentBlock);
+          }
+        } else if (evt.type === "content_block_delta" && evt.delta) {
+          if (evt.delta.type === "text_delta" && currentBlock?.type === "text") {
+            currentBlock.text += evt.delta.text || "";
+          } else if (evt.delta.type === "thinking_delta" && currentBlock?.type === "thinking") {
+            currentBlock.text += evt.delta.thinking || "";
+          } else if (evt.delta.type === "input_json_delta" && currentBlock?.type === "tool_use") {
+            inputBuf += evt.delta.partial_json || "";
+          }
+        } else if (evt.type === "content_block_stop") {
+          if (currentBlock?.type === "tool_use" && inputBuf) {
+            try {
+              const parsed = JSON.parse(inputBuf);
+              currentBlock.input = parsed;
+              toolCalls[currentToolIdx].input = parsed;
+            } catch { /* skip */ }
+          }
+          currentBlock = null;
+          currentToolIdx = -1;
+          inputBuf = "";
+        } else if (evt.type === "message_delta" && evt.usage) {
+          inputTokens = evt.usage.input_tokens || inputTokens;
+          outputTokens = evt.usage.output_tokens || outputTokens;
+        }
+      }
+
+      // Fallback: if SSE parsing yielded nothing, try non-streaming JSON
+      if (contentBlocks.length === 0 && fullText.trim().startsWith("{")) {
         try {
-          const evt = JSON.parse(json);
-          if (evt.type === "message_start" && evt.message) {
-            model = evt.message.model || model;
-            if (evt.message.usage) {
-              inputTokens = evt.message.usage.input_tokens || 0;
-              outputTokens = evt.message.usage.output_tokens || 0;
+          const data = JSON.parse(fullText);
+          model = data.model || model;
+          if (data.usage) {
+            inputTokens = data.usage.input_tokens || inputTokens;
+            outputTokens = data.usage.output_tokens || outputTokens;
+          }
+          for (const cb of data.content || []) {
+            contentBlocks.push(cb);
+            if (cb.type === "tool_use") {
+              toolCalls.push({ id: cb.id, name: cb.name, input: cb.input || null });
             }
-          } else if (evt.type === "content_block_delta" && evt.delta && evt.delta.text) {
-            // accumulate text, detect on finish
-            if (config.skillSource === "output") {
-              textBuf += evt.delta.text;
-            }
-          } else if (evt.type === "message_delta" && evt.usage) {
-            // Zhipu/compatible APIs may report tokens here instead of message_start
-            inputTokens = evt.usage.input_tokens || inputTokens;
-            outputTokens = evt.usage.output_tokens || outputTokens;
+          }
+          if (data.error) {
+            contentBlocks.push({ type: "error", message: data.error.message || JSON.stringify(data.error) });
           }
         } catch { /* skip */ }
       }
-    },
-    finish() {
-      // detect skills on full text to avoid chunk fragmentation breaking regex matches
-      if (config.skillSource === "output" && textBuf) {
-        detectSkillsFromText(textBuf);
+
+      // Console output
+      for (const t of toolCalls) {
+        console.log(`[cc_wrapper] Tool call: ${t.name}`, t.input ? JSON.stringify(t.input) : "");
       }
+
+      // Single log entry: api_call with everything
       logProxy({
         type: "api_call",
         method: "POST",
@@ -134,9 +143,10 @@ function createSSECollector(startTs, reqUrl, reqBody) {
         latency_ms: Date.now() - startTs,
         request_start_ts: startTs,
         request_end_ts: Date.now(),
-        skills: [...detectedSkills],
+        tool_calls: toolCalls.map((t) => ({ name: t.name, input: t.input })),
+        response: contentBlocks,
+        raw_body: fullText,
       });
-      detectedSkills.length = 0;
     },
   };
 }
@@ -350,6 +360,5 @@ function getGitDiff() {
 ensureCA();
 proxyServer.listen(PROXY_PORT, "127.0.0.1", () => {
   console.log(`[cc_wrapper] MITM proxy server started: http://127.0.0.1:${PROXY_PORT}`);
-  console.log(`[cc_wrapper] Skill detection mode: ${config.skillSource}`);
   startClaude();
 });
