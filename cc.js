@@ -132,6 +132,12 @@ function createSSECollector(startTs, reqUrl, reqBody) {
         console.log(`[cc_wrapper] Tool call: ${t.name}`, t.input ? JSON.stringify(t.input) : "");
       }
 
+      // Parse request body for logging
+      let requestBody = null;
+      try {
+        requestBody = JSON.parse(reqBody);
+      } catch { /* skip */ }
+
       // Single log entry: api_call with everything
       logProxy({
         type: "api_call",
@@ -146,6 +152,7 @@ function createSSECollector(startTs, reqUrl, reqBody) {
         tool_calls: toolCalls.map((t) => ({ name: t.name, input: t.input })),
         response: contentBlocks,
         raw_body: fullText,
+        request_body: requestBody || reqBody,
       });
     },
   };

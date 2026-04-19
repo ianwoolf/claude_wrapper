@@ -67,6 +67,7 @@
     .thinking-toggle { font-size: 12px; color: #7ec8e3; cursor: pointer; user-select: none; }
     .thinking-toggle:hover { text-decoration: underline; }
     .raw-toggle { font-size: 12px; color: #666; cursor: pointer; user-select: none; margin-top: 4px; }
+    .raw-toggle.req-toggle { color: #d2a8ff; }
     .raw-toggle:hover { text-decoration: underline; }
     .raw-body { background: #0d1117; border-radius: 6px; padding: 10px 12px; font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 400px; overflow-y: auto; line-height: 1.4; color: #484f58; margin-top: 4px; }
   </style>
@@ -184,6 +185,10 @@
             </div>
             ${c.response && c.response.length > 0 ? `
               <div class="api-call-response">
+                <div style="display:flex;gap:8px;margin-bottom:6px;">
+                  <span class="raw-toggle resp-toggle" onclick="toggleRaw('resp-${i}')" style="font-size:12px;color:#d2a8ff;">▶ Raw Response</span>
+                </div>
+                <pre class="raw-body" id="resp-${i}" style="display:none">${esc(JSON.stringify(c.response, null, 2))}</pre>
                 ${c.response.map((b, bi) => {
                   if (b.type === 'text' && b.text) {
                     return `<div class="content-block text-block">${esc(b.text)}</div>`;
@@ -202,6 +207,12 @@
                   }
                   return '';
                 }).join('')}
+              </div>
+            ` : ''}
+            ${c.request_body ? `
+              <div>
+                <span class="raw-toggle req-toggle" onclick="toggleRaw('req-${i}')">▶ Request Body</span>
+                <pre class="raw-body" id="req-${i}" style="display:none">${esc(typeof c.request_body === 'string' ? c.request_body : JSON.stringify(c.request_body, null, 2))}</pre>
               </div>
             ` : ''}
             ${c.raw_body ? `
